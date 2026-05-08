@@ -1,0 +1,2849 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Groovy Jampa — Painel do Evento</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<!-- Firebase SDK -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+  import {
+    getFirestore, collection, addDoc, deleteDoc, doc,
+    onSnapshot, updateDoc, query, orderBy, serverTimestamp
+  } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+  // ─── CONFIG FIREBASE ────────────────────────────────────────────
+  // Substitua esses valores pelos do SEU projeto Firebase
+  const FIREBASE_CONFIG = {
+    apiKey:            window.FB_API_KEY            || "COLE_AQUI",
+    authDomain:        window.FB_AUTH_DOMAIN         || "COLE_AQUI",
+    projectId:         window.FB_PROJECT_ID          || "COLE_AQUI",
+    storageBucket:     window.FB_STORAGE_BUCKET      || "COLE_AQUI",
+    messagingSenderId: window.FB_MESSAGING_SENDER_ID || "COLE_AQUI",
+    appId:             window.FB_APP_ID              || "COLE_AQUI",
+  };
+
+  let app, db;
+  let unsubscribers = [];
+
+  window.initFirebase = function(config) {
+    try {
+      app = initializeApp(config || FIREBASE_CONFIG);
+      db = getFirestore(app);
+      window._db = db;
+      window._firestore = { collection, addDoc, deleteDoc, doc, onSnapshot, updateDoc, query, orderBy, serverTimestamp };
+      return true;
+    } catch(e) {
+      console.error('Firebase init error:', e);
+      return false;
+    }
+  };
+
+  window.fbAdd = async function(col, data) {
+    const { addDoc, collection, serverTimestamp } = window._firestore;
+    return await addDoc(collection(window._db, col), { ...data, _ts: serverTimestamp() });
+  };
+
+  window.fbDelete = async function(col, id) {
+    const { deleteDoc, doc } = window._firestore;
+    return await deleteDoc(doc(window._db, col, id));
+  };
+
+  window.fbUpdate = async function(col, id, data) {
+    const { updateDoc, doc } = window._firestore;
+    return await updateDoc(doc(window._db, col, id), data);
+  };
+
+  window.fbListen = function(col, callback) {
+    const { onSnapshot, collection, query, orderBy } = window._firestore;
+    const q = query(collection(window._db, col), orderBy('_ts', 'asc'));
+    const unsub = onSnapshot(q, snap => {
+      const items = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      callback(items);
+    }, err => console.warn('Firestore listen error:', err));
+    unsubscribers.push(unsub);
+    return unsub;
+  };
+
+  window.fbReady = false;
+
+  // Config do Firebase do projeto groovy-jampa (embutida diretamente)
+  const GROOVY_FB_CONFIG = {
+    apiKey: "AIzaSyCe2voKEOW_qYIQo5ajQjt_eorApI2m-Qg",
+    authDomain: "groovy-jampa.firebaseapp.com",
+    projectId: "groovy-jampa",
+    storageBucket: "groovy-jampa.firebasestorage.app",
+    messagingSenderId: "837548171203",
+    appId: "1:837548171203:web:7a29ded08c5a2ed4bd2776"
+  };
+
+  // Auto-init: usa config salva no localStorage ou a config embutida
+  window.addEventListener('DOMContentLoaded', () => {
+    const saved = localStorage.getItem('groovy_fb_config');
+    let cfg = null;
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (parsed.projectId && parsed.projectId !== 'COLE_AQUI') cfg = parsed;
+      } catch(e) {}
+    }
+    // Fallback para a config embutida
+    if (!cfg) cfg = GROOVY_FB_CONFIG;
+    // Salva no localStorage para uso futuro
+    localStorage.setItem('groovy_fb_config', JSON.stringify(cfg));
+    if (cfg) {
+      const ok = window.initFirebase(cfg);
+      if (ok) {
+        window.fbReady = true;
+        window.dispatchEvent(new Event('fb-ready'));
+      }
+    }
+  });
+</script>
+<style>
+  :root {
+    --bg: #080808;
+    --bg2: #111111;
+    --bg3: #1a1a1a;
+    --surface: #1e1e1e;
+    --border: #2a2a2a;
+    --accent: #E8FF47;
+    --accent2: #FF3D71;
+    --accent3: #3DFFCE;
+    --text: #F0F0F0;
+    --text2: #888888;
+    --text3: #555555;
+    --green: #3DFFCE;
+    --red: #FF3D71;
+    --yellow: #E8FF47;
+    --orange: #FF8C42;
+    --font-display: 'Syne', sans-serif;
+    --font-mono: 'Space Mono', monospace;
+    --radius: 6px;
+    --radius-lg: 12px;
+    --shadow: 0 4px 24px rgba(0,0,0,0.6);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-display);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* ─── SCROLLBAR ─── */
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { background: var(--bg2); }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+  /* ─── PAGES ─── */
+  .page { display: none; }
+  .page.active { display: block; }
+
+  /* ─── FIREBASE SETUP PAGE ─── */
+  #setupPage {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg);
+    position: relative;
+    overflow: hidden;
+  }
+
+  .setup-card {
+    position: relative;
+    width: 540px;
+    max-width: 95vw;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 40px;
+    box-shadow: var(--shadow);
+  }
+
+  .setup-header {
+    margin-bottom: 28px;
+  }
+
+  .setup-header .badge-firebase {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(255,196,0,0.1);
+    border: 1px solid rgba(255,196,0,0.25);
+    border-radius: 4px;
+    padding: 4px 10px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: #FFC400;
+    letter-spacing: 1px;
+    margin-bottom: 14px;
+  }
+
+  .setup-title {
+    font-size: 22px;
+    font-weight: 800;
+    color: var(--text);
+    margin-bottom: 6px;
+  }
+
+  .setup-sub {
+    font-size: 13px;
+    color: var(--text3);
+    line-height: 1.6;
+  }
+
+  .setup-steps {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 20px;
+    margin-bottom: 24px;
+  }
+
+  .setup-step {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    margin-bottom: 12px;
+    font-size: 13px;
+    color: var(--text2);
+    line-height: 1.5;
+  }
+
+  .setup-step:last-child { margin-bottom: 0; }
+
+  .step-num {
+    width: 22px; height: 22px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--bg);
+    display: flex; align-items: center; justify-content: center;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+
+  .setup-step a {
+    color: var(--accent);
+    text-decoration: none;
+  }
+
+  .setup-step a:hover { text-decoration: underline; }
+
+  .setup-textarea {
+    width: 100%;
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    outline: none;
+    resize: vertical;
+    min-height: 160px;
+    transition: border-color 0.2s;
+    margin-bottom: 16px;
+  }
+
+  .setup-textarea:focus { border-color: var(--accent); }
+  .setup-textarea::placeholder { color: var(--text3); }
+
+  .setup-error {
+    background: rgba(255,61,113,0.08);
+    border: 1px solid rgba(255,61,113,0.25);
+    border-radius: var(--radius);
+    padding: 10px 14px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--red);
+    margin-bottom: 16px;
+    display: none;
+  }
+
+  .setup-or {
+    text-align: center;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text3);
+    margin: 12px 0;
+    position: relative;
+  }
+
+  .setup-or::before, .setup-or::after {
+    content: '';
+    position: absolute;
+    top: 50%; width: 42%;
+    height: 1px;
+    background: var(--border);
+  }
+
+  .setup-or::before { left: 0; }
+  .setup-or::after { right: 0; }
+
+  .btn-demo-mode {
+    width: 100%;
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px;
+    color: var(--text2);
+    font-family: var(--font-display);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+
+  .btn-demo-mode:hover { border-color: var(--text2); color: var(--text); }
+
+  /* ─── LOADING OVERLAY ─── */
+  .loading-overlay {
+    position: fixed; inset: 0;
+    background: var(--bg);
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+  }
+
+  .spinner {
+    width: 32px; height: 32px;
+    border: 3px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .loading-text {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text3);
+    letter-spacing: 1px;
+  }
+
+  /* ─── REALTIME INDICATOR ─── */
+  .realtime-dot {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--green);
+    letter-spacing: 1px;
+  }
+
+  .realtime-dot::before {
+    content: '';
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--green);
+    animation: pulse 2s ease-in-out infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.4; transform: scale(0.8); }
+  }
+
+  /* ═══════════════════════════════════════════
+     LOGIN PAGE
+  ═══════════════════════════════════════════ */
+  #loginPage {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .login-bg {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(ellipse 70% 50% at 80% 20%, rgba(232,255,71,0.06) 0%, transparent 70%),
+      radial-gradient(ellipse 50% 60% at 10% 80%, rgba(61,255,206,0.04) 0%, transparent 60%),
+      radial-gradient(ellipse 40% 40% at 50% 50%, rgba(255,61,113,0.03) 0%, transparent 60%);
+  }
+
+  .login-grid {
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(rgba(255,255,255,0.02) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+
+  .login-card {
+    position: relative;
+    width: 420px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 48px 40px;
+    box-shadow: var(--shadow), 0 0 80px rgba(232,255,71,0.04);
+  }
+
+  .login-logo {
+    text-align: center;
+    margin-bottom: 40px;
+  }
+
+  .login-logo .event-name {
+    font-family: var(--font-display);
+    font-size: 28px;
+    font-weight: 800;
+    letter-spacing: -0.5px;
+    color: var(--accent);
+    line-height: 1;
+  }
+
+  .login-logo .event-date {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text3);
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    margin-top: 6px;
+  }
+
+  .login-logo .divider-line {
+    width: 40px;
+    height: 2px;
+    background: var(--accent);
+    margin: 16px auto 0;
+  }
+
+  .login-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text2);
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    margin-bottom: 24px;
+  }
+
+  .form-group { margin-bottom: 20px; }
+
+  .form-label {
+    display: block;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text3);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    margin-bottom: 8px;
+  }
+
+  .form-input {
+    width: 100%;
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 16px;
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 14px;
+    outline: none;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+
+  .form-input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(232,255,71,0.08);
+  }
+
+  .form-input::placeholder { color: var(--text3); }
+
+  .login-error {
+    background: rgba(255,61,113,0.1);
+    border: 1px solid rgba(255,61,113,0.3);
+    border-radius: var(--radius);
+    padding: 10px 14px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--red);
+    margin-bottom: 20px;
+    display: none;
+  }
+
+  .btn-primary {
+    width: 100%;
+    background: var(--accent);
+    color: var(--bg);
+    border: none;
+    border-radius: var(--radius);
+    padding: 14px;
+    font-family: var(--font-display);
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    cursor: pointer;
+    transition: opacity 0.2s, transform 0.1s;
+    text-transform: uppercase;
+  }
+
+  .btn-primary:hover { opacity: 0.9; transform: translateY(-1px); }
+  .btn-primary:active { transform: translateY(0); }
+
+  .demo-users {
+    margin-top: 32px;
+    padding-top: 24px;
+    border-top: 1px solid var(--border);
+  }
+
+  .demo-label {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text3);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    margin-bottom: 12px;
+  }
+
+  .demo-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  .demo-chip {
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 6px 12px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text2);
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+
+  .demo-chip:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  /* ═══════════════════════════════════════════
+     APP LAYOUT
+  ═══════════════════════════════════════════ */
+  #appPage {
+    min-height: 100vh;
+    display: flex;
+  }
+
+  /* ─── SIDEBAR ─── */
+  .sidebar {
+    width: 240px;
+    min-height: 100vh;
+    background: var(--bg2);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    position: fixed;
+    top: 0; left: 0;
+    z-index: 100;
+  }
+
+  .sidebar-logo {
+    padding: 28px 24px 24px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .sidebar-logo .name {
+    font-family: var(--font-display);
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--accent);
+    letter-spacing: -0.3px;
+  }
+
+  .sidebar-logo .date {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text3);
+    letter-spacing: 2px;
+    margin-top: 2px;
+  }
+
+  .sidebar-user {
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .user-avatar {
+    width: 32px; height: 32px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--bg);
+    display: flex; align-items: center; justify-content: center;
+    font-family: var(--font-display);
+    font-size: 13px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  .user-info .user-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    line-height: 1.2;
+  }
+
+  .user-info .user-role {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text3);
+    letter-spacing: 1px;
+  }
+
+  .sidebar-nav {
+    flex: 1;
+    padding: 16px 12px;
+    overflow-y: auto;
+  }
+
+  .nav-section-label {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: var(--text3);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    padding: 0 12px;
+    margin-bottom: 6px;
+    margin-top: 16px;
+  }
+
+  .nav-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: var(--radius);
+    cursor: pointer;
+    transition: all 0.15s;
+    color: var(--text2);
+    font-size: 13px;
+    font-weight: 600;
+    position: relative;
+  }
+
+  .nav-item:hover {
+    background: var(--bg3);
+    color: var(--text);
+  }
+
+  .nav-item.active {
+    background: rgba(232,255,71,0.08);
+    color: var(--accent);
+  }
+
+  .nav-item.active::before {
+    content: '';
+    position: absolute;
+    left: 0; top: 4px; bottom: 4px;
+    width: 3px;
+    background: var(--accent);
+    border-radius: 0 3px 3px 0;
+  }
+
+  .nav-icon {
+    width: 18px; height: 18px;
+    opacity: 0.7;
+    flex-shrink: 0;
+  }
+
+  .nav-item.active .nav-icon { opacity: 1; }
+
+  .nav-badge {
+    margin-left: auto;
+    background: var(--accent2);
+    color: white;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 2px 7px;
+    border-radius: 10px;
+  }
+
+  .sidebar-bottom {
+    padding: 16px 12px;
+    border-top: 1px solid var(--border);
+  }
+
+  .btn-logout {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 10px 12px;
+    background: none;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--text3);
+    font-family: var(--font-display);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+
+  .btn-logout:hover {
+    border-color: var(--red);
+    color: var(--red);
+  }
+
+  /* ─── MAIN CONTENT ─── */
+  .main-content {
+    margin-left: 240px;
+    flex: 1;
+    min-height: 100vh;
+    background: var(--bg);
+  }
+
+  .topbar {
+    background: var(--bg2);
+    border-bottom: 1px solid var(--border);
+    padding: 16px 32px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    position: sticky;
+    top: 0;
+    z-index: 50;
+  }
+
+  .topbar-title {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .topbar-subtitle {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text3);
+    margin-top: 2px;
+    letter-spacing: 1px;
+  }
+
+  .topbar-actions { display: flex; gap: 10px; align-items: center; }
+
+  .btn-sm {
+    padding: 8px 16px;
+    border-radius: var(--radius);
+    font-family: var(--font-display);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s;
+    border: none;
+    letter-spacing: 0.5px;
+  }
+
+  .btn-sm-primary {
+    background: var(--accent);
+    color: var(--bg);
+  }
+
+  .btn-sm-primary:hover { opacity: 0.85; }
+
+  .btn-sm-outline {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text2);
+  }
+
+  .btn-sm-outline:hover { border-color: var(--text2); color: var(--text); }
+
+  .content-area {
+    padding: 32px;
+  }
+
+  /* ─── MODULE PANELS ─── */
+  .module-panel { display: none; }
+  .module-panel.active { display: block; }
+
+  /* ─── CARDS ─── */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+  }
+
+  .card-header {
+    padding: 20px 24px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .card-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .card-body { padding: 24px; }
+
+  /* ─── STATS GRID ─── */
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 16px;
+    margin-bottom: 24px;
+  }
+
+  .stat-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 20px 24px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .stat-card::after {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+  }
+
+  .stat-card.green::after { background: var(--green); }
+  .stat-card.yellow::after { background: var(--yellow); }
+  .stat-card.red::after { background: var(--red); }
+  .stat-card.orange::after { background: var(--orange); }
+
+  .stat-label {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text3);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    margin-bottom: 10px;
+  }
+
+  .stat-value {
+    font-size: 32px;
+    font-weight: 800;
+    color: var(--text);
+    line-height: 1;
+  }
+
+  .stat-sub {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text3);
+    margin-top: 6px;
+  }
+
+  /* ─── TABLE ─── */
+  .table-wrap { overflow-x: auto; }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  thead th {
+    padding: 12px 16px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text3);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+  }
+
+  tbody tr {
+    border-bottom: 1px solid var(--border);
+    transition: background 0.1s;
+  }
+
+  tbody tr:last-child { border-bottom: none; }
+  tbody tr:hover { background: var(--bg3); }
+
+  tbody td {
+    padding: 14px 16px;
+    font-size: 13px;
+    color: var(--text);
+  }
+
+  /* ─── BADGES ─── */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 1px;
+    font-weight: 400;
+    text-transform: uppercase;
+  }
+
+  .badge-green { background: rgba(61,255,206,0.1); color: var(--green); border: 1px solid rgba(61,255,206,0.2); }
+  .badge-red { background: rgba(255,61,113,0.1); color: var(--red); border: 1px solid rgba(255,61,113,0.2); }
+  .badge-yellow { background: rgba(232,255,71,0.1); color: var(--yellow); border: 1px solid rgba(232,255,71,0.2); }
+  .badge-orange { background: rgba(255,140,66,0.1); color: var(--orange); border: 1px solid rgba(255,140,66,0.2); }
+  .badge-gray { background: rgba(255,255,255,0.05); color: var(--text2); border: 1px solid var(--border); }
+
+  /* ─── SEARCH / INPUT ─── */
+  .search-bar {
+    position: relative;
+    max-width: 320px;
+  }
+
+  .search-bar input {
+    width: 100%;
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 9px 12px 9px 36px;
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+
+  .search-bar input:focus { border-color: var(--accent); }
+
+  .search-icon {
+    position: absolute;
+    left: 10px; top: 50%;
+    transform: translateY(-50%);
+    color: var(--text3);
+    pointer-events: none;
+  }
+
+  /* ─── MODAL ─── */
+  .modal-overlay {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.7);
+    backdrop-filter: blur(4px);
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s;
+  }
+
+  .modal-overlay.open {
+    opacity: 1;
+    pointer-events: all;
+  }
+
+  .modal {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    width: 480px;
+    max-width: 90vw;
+    transform: translateY(20px) scale(0.97);
+    transition: transform 0.2s;
+  }
+
+  .modal-overlay.open .modal {
+    transform: translateY(0) scale(1);
+  }
+
+  .modal-header {
+    padding: 20px 24px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .modal-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .modal-close {
+    background: none;
+    border: none;
+    color: var(--text3);
+    font-size: 20px;
+    cursor: pointer;
+    padding: 0;
+    line-height: 1;
+    transition: color 0.15s;
+  }
+
+  .modal-close:hover { color: var(--text); }
+
+  .modal-body { padding: 24px; }
+
+  .modal-footer {
+    padding: 16px 24px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    gap: 10px;
+    justify-content: flex-end;
+  }
+
+  .input-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .input-row.full { grid-template-columns: 1fr; }
+
+  .field-group { margin-bottom: 16px; }
+  .field-label {
+    display: block;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text3);
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    margin-bottom: 7px;
+  }
+
+  .field-input, .field-select, .field-textarea {
+    width: 100%;
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px 12px;
+    color: var(--text);
+    font-family: var(--font-display);
+    font-size: 13px;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+
+  .field-input:focus, .field-select:focus, .field-textarea:focus {
+    border-color: var(--accent);
+  }
+
+  .field-select option { background: var(--bg2); }
+
+  .field-textarea {
+    resize: vertical;
+    min-height: 80px;
+  }
+
+  /* ─── GRID LAYOUTS ─── */
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .three-col { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 24px; }
+
+  /* ─── PROGRESS BAR ─── */
+  .progress-bar {
+    height: 6px;
+    background: var(--bg3);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    border-radius: 3px;
+    transition: width 0.3s ease;
+  }
+
+  /* ─── TIMELINE (Line Up) ─── */
+  .timeline-track {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 20px;
+    margin-bottom: 12px;
+  }
+
+  .track-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+
+  .track-dot {
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .track-name {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .timeline-slots {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+
+  .slot {
+    flex-shrink: 0;
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px 14px;
+    min-width: 140px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+
+  .slot:hover { border-color: var(--accent); }
+
+  .slot.filled {
+    border-left: 3px solid;
+  }
+
+  .slot-time {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text3);
+    letter-spacing: 1px;
+    margin-bottom: 4px;
+  }
+
+  .slot-artist {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .slot-genre {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text2);
+    margin-top: 3px;
+  }
+
+  /* ─── CHECKLIST ─── */
+  .checklist-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .checklist-item:last-child { border-bottom: none; }
+
+  .check-box {
+    width: 20px; height: 20px;
+    border: 2px solid var(--border);
+    border-radius: 4px;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+    transition: all 0.15s;
+  }
+
+  .check-box:hover { border-color: var(--accent); }
+
+  .check-box.checked {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+
+  .check-text {
+    font-size: 13px;
+    color: var(--text);
+    flex: 1;
+  }
+
+  .check-text.done {
+    text-decoration: line-through;
+    color: var(--text3);
+  }
+
+  .check-assignee {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text3);
+  }
+
+  /* ─── BUDGET BARS ─── */
+  .budget-category {
+    margin-bottom: 20px;
+  }
+
+  .budget-header {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 8px;
+  }
+
+  .budget-name { font-size: 13px; font-weight: 600; color: var(--text); }
+
+  .budget-values {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text2);
+  }
+
+  /* ─── TOAST ─── */
+  .toast-container {
+    position: fixed;
+    bottom: 24px; right: 24px;
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .toast {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--green);
+    border-radius: var(--radius);
+    padding: 12px 16px;
+    font-size: 13px;
+    color: var(--text);
+    box-shadow: var(--shadow);
+    min-width: 260px;
+    animation: slideIn 0.3s ease;
+  }
+
+  .toast.error { border-left-color: var(--red); }
+
+  @keyframes slideIn {
+    from { transform: translateX(100%); opacity: 0; }
+    to { transform: translateX(0); opacity: 1; }
+  }
+
+  /* ─── EMPTY STATE ─── */
+  .empty-state {
+    text-align: center;
+    padding: 60px 20px;
+    color: var(--text3);
+  }
+
+  .empty-icon { font-size: 40px; margin-bottom: 12px; opacity: 0.3; }
+  .empty-title { font-size: 14px; font-weight: 600; margin-bottom: 6px; color: var(--text2); }
+  .empty-sub { font-family: var(--font-mono); font-size: 12px; }
+
+  /* ─── ADMIN ONLY ─── */
+  .admin-only { display: none; }
+
+  /* ─── DASHBOARD OVERVIEW ─── */
+  .countdown-banner {
+    background: linear-gradient(135deg, rgba(232,255,71,0.06) 0%, rgba(61,255,206,0.04) 100%);
+    border: 1px solid rgba(232,255,71,0.15);
+    border-radius: var(--radius-lg);
+    padding: 24px 32px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 24px;
+  }
+
+  .countdown-text {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text3);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+
+  .countdown-days {
+    font-size: 48px;
+    font-weight: 800;
+    color: var(--accent);
+    line-height: 1;
+  }
+
+  .countdown-sub {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text2);
+    margin-top: 4px;
+  }
+
+  .event-info-mini {
+    text-align: right;
+  }
+
+  .event-info-mini .location {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .event-info-mini .date-time {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text3);
+    margin-top: 4px;
+  }
+
+  .progress-section {
+    margin-top: 20px;
+  }
+
+  .progress-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+
+  .progress-label {
+    font-size: 12px;
+    color: var(--text2);
+    width: 120px;
+    flex-shrink: 0;
+  }
+
+  .progress-bar { flex: 1; }
+  .progress-pct {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text3);
+    width: 36px;
+    text-align: right;
+  }
+
+  /* ─── RESPONSIVE ─── */
+  @media (max-width: 768px) {
+    .sidebar { transform: translateX(-100%); }
+    .main-content { margin-left: 0; }
+    .stats-grid { grid-template-columns: 1fr 1fr; }
+    .two-col, .three-col { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ═══════════ LOADING ═══════════ -->
+<div class="loading-overlay" id="loadingOverlay">
+  <div class="spinner"></div>
+  <div class="loading-text">CONECTANDO...</div>
+</div>
+
+<!-- ═══════════ SETUP FIREBASE ═══════════ -->
+<div id="setupPage" class="page">
+  <div class="login-bg"></div>
+  <div class="login-grid"></div>
+  <div class="setup-card">
+    <div class="setup-header">
+      <div class="badge-firebase">🔥 FIREBASE SETUP</div>
+      <div class="setup-title">Configurar Banco de Dados</div>
+      <div class="setup-sub">Para compartilhar dados entre toda a equipe em tempo real, conecte um projeto Firebase gratuito.</div>
+    </div>
+
+    <div class="setup-steps">
+      <div class="setup-step">
+        <div class="step-num">1</div>
+        <div>Acesse <a href="https://console.firebase.google.com" target="_blank">console.firebase.google.com</a> e crie um projeto (pode usar conta Google)</div>
+      </div>
+      <div class="setup-step">
+        <div class="step-num">2</div>
+        <div>No projeto, vá em <strong>Firestore Database</strong> → Criar banco → modo <strong>Teste</strong> (30 dias grátis)</div>
+      </div>
+      <div class="setup-step">
+        <div class="step-num">3</div>
+        <div>Vá em <strong>Configurações do projeto</strong> → Seus apps → Adicionar app Web → copie o objeto <code style="color:var(--accent)">firebaseConfig</code></div>
+      </div>
+      <div class="setup-step">
+        <div class="step-num">4</div>
+        <div>Cole o objeto abaixo e clique em Conectar</div>
+      </div>
+    </div>
+
+    <div class="field-group">
+      <label class="field-label">Cole o firebaseConfig aqui</label>
+      <textarea class="setup-textarea" id="fbConfigInput" placeholder='{
+  "apiKey": "AIzaSy...",
+  "authDomain": "meu-projeto.firebaseapp.com",
+  "projectId": "meu-projeto",
+  "storageBucket": "meu-projeto.appspot.com",
+  "messagingSenderId": "123456789",
+  "appId": "1:123456789:web:abc123"
+}'></textarea>
+    </div>
+
+    <div class="setup-error" id="setupError">Configuração inválida. Verifique o JSON e tente novamente.</div>
+
+    <button class="btn-primary" onclick="connectFirebase()">🔥 Conectar Firebase</button>
+
+    <div class="setup-or">ou</div>
+
+    <button class="btn-demo-mode" onclick="useDemoMode()">
+      Continuar em modo demonstração (dados locais, sem compartilhamento)
+    </button>
+  </div>
+</div>
+
+<!-- ═══════════ LOGIN PAGE ═══════════ -->
+<div id="loginPage" class="page active">
+  <div class="login-bg"></div>
+  <div class="login-grid"></div>
+  <div class="login-card">
+    <div class="login-logo">
+      <div class="event-name">GROOVY JAMPA</div>
+      <div class="event-date">22 · 05 · 2026 · João Pessoa</div>
+      <div class="divider-line"></div>
+    </div>
+    <div class="login-title">Acesso ao Painel</div>
+    <div id="loginError" class="login-error">Usuário ou senha incorretos.</div>
+    <form id="loginForm">
+      <div class="form-group">
+        <label class="form-label">Usuário</label>
+        <input type="text" class="form-input" id="loginUser" placeholder="seu usuário" autocomplete="username">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Senha</label>
+        <input type="password" class="form-input" id="loginPass" placeholder="••••••••" autocomplete="current-password">
+      </div>
+      <button type="submit" class="btn-primary">Entrar →</button>
+    </form>
+    <div class="demo-users">
+      <div class="demo-label">Acesso rápido (demo)</div>
+      <div class="demo-chips">
+        <div class="demo-chip" onclick="quickLogin('admin','admin123')">👑 Admin</div>
+        <div class="demo-chip" onclick="quickLogin('equipe1','eq123')">🎧 Equipe DJ</div>
+        <div class="demo-chip" onclick="quickLogin('equipe2','eq123')">🎤 Produção</div>
+        <div class="demo-chip" onclick="quickLogin('equipe3','eq123')">🚪 Portaria</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════ APP PAGE ═══════════ -->
+<div id="appPage" class="page">
+
+  <!-- Sidebar -->
+  <aside class="sidebar">
+    <div class="sidebar-logo">
+      <div class="name">GROOVY JAMPA</div>
+      <div class="date">22 / 05 / 2026</div>
+    </div>
+    <div class="sidebar-user">
+      <div class="user-avatar" id="sidebarAvatar">A</div>
+      <div class="user-info">
+        <div class="user-name" id="sidebarName">Admin</div>
+        <div class="user-role" id="sidebarRole">ADMINISTRADOR</div>
+      </div>
+    </div>
+    <nav class="sidebar-nav">
+      <div class="nav-section-label">Geral</div>
+      <div class="nav-item active" onclick="showModule('dashboard', this)">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        Visão Geral
+      </div>
+      <div class="nav-item" onclick="showModule('lineup', this)">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        Line Up
+      </div>
+      <div class="nav-item" onclick="showModule('checkin', this)">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        Check-in
+        <span class="nav-badge" id="checkinBadge">0</span>
+      </div>
+      <div class="nav-item" onclick="showModule('equipe', this)">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>
+        Equipe
+      </div>
+      <div class="nav-section-label admin-only">Financeiro</div>
+      <div class="nav-item admin-only" onclick="showModule('fornecedores', this)">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 7H4a2 2 0 00-2 2v6a2 2 0 002 2h16a2 2 0 002-2V9a2 2 0 00-2-2z"/><path d="M16 21V5a2 2 0 00-2-2h-4a2 2 0 00-2 2v16"/></svg>
+        Fornecedores
+      </div>
+      <div class="nav-item admin-only" onclick="showModule('financeiro', this)">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
+        Financeiro
+      </div>
+    </nav>
+    <div class="sidebar-bottom">
+      <button class="btn-logout" onclick="logout()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        Sair
+      </button>
+    </div>
+  </aside>
+
+  <!-- Main -->
+  <main class="main-content">
+    <div class="topbar">
+      <div>
+        <div class="topbar-title" id="topbarTitle">Visão Geral</div>
+        <div class="topbar-subtitle" id="topbarSub">Groovy Jampa · 22 de Maio de 2026</div>
+      </div>
+      <div class="topbar-actions" id="topbarActions">
+        <span id="realtimeIndicator" style="display:none" class="realtime-dot">TEMPO REAL</span>
+      </div>
+    </div>
+
+    <div class="content-area">
+
+      <!-- ══ DASHBOARD ══ -->
+      <div id="mod-dashboard" class="module-panel active">
+        <div class="countdown-banner">
+          <div>
+            <div class="countdown-text">Faltam</div>
+            <div class="countdown-days" id="daysLeft">15</div>
+            <div class="countdown-sub">dias para o evento</div>
+          </div>
+          <div style="flex:1; padding: 0 40px;">
+            <div class="progress-section">
+              <div class="progress-item">
+                <span class="progress-label">Check-in abertos</span>
+                <div class="progress-bar"><div class="progress-fill" style="width:0%;background:var(--green)" id="pCheckin"></div></div>
+                <span class="progress-pct" id="pCheckinPct">0%</span>
+              </div>
+              <div class="progress-item">
+                <span class="progress-label">Tarefas concluídas</span>
+                <div class="progress-bar"><div class="progress-fill" style="width:0%;background:var(--yellow)" id="pTarefas"></div></div>
+                <span class="progress-pct" id="pTarefasPct">0%</span>
+              </div>
+              <div class="progress-item">
+                <span class="progress-label">Fornecedores ok</span>
+                <div class="progress-bar"><div class="progress-fill" style="width:0%;background:var(--orange)" id="pForn"></div></div>
+                <span class="progress-pct" id="pFornPct">0%</span>
+              </div>
+            </div>
+          </div>
+          <div class="event-info-mini">
+            <div class="location">📍 João Pessoa, PB</div>
+            <div class="date-time">22 · 05 · 2026</div>
+            <div class="date-time" style="margin-top:2px">23:00 — 08:00</div>
+          </div>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-card green">
+            <div class="stat-label">Convidados Confirmados</div>
+            <div class="stat-value" id="statConvidados">0</div>
+            <div class="stat-sub">na lista</div>
+          </div>
+          <div class="stat-card yellow">
+            <div class="stat-label">Artistas no Line Up</div>
+            <div class="stat-value" id="statArtistas">0</div>
+            <div class="stat-sub">agendados</div>
+          </div>
+          <div class="stat-card orange">
+            <div class="stat-label">Membros da Equipe</div>
+            <div class="stat-value" id="statEquipe">0</div>
+            <div class="stat-sub">escalados</div>
+          </div>
+          <div class="stat-card red">
+            <div class="stat-label">Fornecedores</div>
+            <div class="stat-value" id="statForn">0</div>
+            <div class="stat-sub">cadastrados</div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <div class="card-header">
+              <span class="card-title">Line Up — Próximos Slots</span>
+            </div>
+            <div class="card-body" id="dashLineup" style="padding:0">
+              <div class="empty-state"><div class="empty-icon">🎧</div><div class="empty-title">Nenhum artista cadastrado</div></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-header">
+              <span class="card-title">Tarefas Pendentes</span>
+            </div>
+            <div class="card-body" id="dashTarefas" style="padding:0">
+              <div class="empty-state"><div class="empty-icon">📋</div><div class="empty-title">Nenhuma tarefa</div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ LINE UP ══ -->
+      <div id="mod-lineup" class="module-panel">
+        <div class="card" style="margin-bottom:24px">
+          <div class="card-header">
+            <span class="card-title">🎧 Line Up — Groovy Jampa</span>
+            <button class="btn-sm btn-sm-primary" onclick="openModal('modalArtista')">+ Artista</button>
+          </div>
+          <div class="card-body" id="lineupTracks">
+            <div class="empty-state"><div class="empty-icon">🎵</div><div class="empty-title">Nenhum artista cadastrado ainda</div><div class="empty-sub">Adicione artistas para montar o line up</div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><span class="card-title">Lista Completa</span></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Artista</th><th>Gênero</th><th>Palco</th><th>Horário</th><th>Status</th><th>Ações</th>
+                </tr>
+              </thead>
+              <tbody id="lineupTable">
+                <tr><td colspan="6"><div class="empty-state" style="padding:30px 0"><div class="empty-icon" style="font-size:28px">🎧</div></div></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ CHECK-IN ══ -->
+      <div id="mod-checkin" class="module-panel">
+        <div class="stats-grid" style="grid-template-columns: repeat(3,1fr); margin-bottom:24px">
+          <div class="stat-card green">
+            <div class="stat-label">Confirmados</div>
+            <div class="stat-value" id="ciConfirmados">0</div>
+          </div>
+          <div class="stat-card yellow">
+            <div class="stat-label">Check-in feito</div>
+            <div class="stat-value" id="ciFeito">0</div>
+          </div>
+          <div class="stat-card red">
+            <div class="stat-label">Não compareceu</div>
+            <div class="stat-value" id="ciNao">0</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="search-bar">
+              <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+              <input type="text" placeholder="Buscar convidado..." id="searchConvidado" oninput="filterConvidados()">
+            </div>
+            <div style="display:flex;gap:10px">
+              <button class="btn-sm btn-sm-outline" onclick="exportCheckin()">↓ Exportar</button>
+              <button class="btn-sm btn-sm-primary" onclick="openModal('modalConvidado')">+ Convidado</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>#</th><th>Nome</th><th>Contato</th><th>Tipo</th><th>Status</th><th>Ações</th></tr>
+              </thead>
+              <tbody id="convidadosTable">
+                <tr><td colspan="6"><div class="empty-state" style="padding:30px 0"><div class="empty-icon" style="font-size:28px">🎟️</div><div class="empty-title">Nenhum convidado cadastrado</div></div></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ EQUIPE ══ -->
+      <div id="mod-equipe" class="module-panel">
+        <div class="card" style="margin-bottom:24px">
+          <div class="card-header">
+            <span class="card-title">👥 Membros da Equipe</span>
+            <button class="btn-sm btn-sm-primary admin-only" onclick="openModal('modalMembro')">+ Membro</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Nome</th><th>Função</th><th>Contato</th><th>Área</th><th>Status</th><th class="admin-only">Ações</th></tr>
+              </thead>
+              <tbody id="equipeTable">
+                <tr><td colspan="6"><div class="empty-state" style="padding:30px 0"><div class="empty-icon" style="font-size:28px">👥</div><div class="empty-title">Nenhum membro cadastrado</div></div></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">📋 Checklist de Tarefas</span>
+            <button class="btn-sm btn-sm-primary admin-only" onclick="openModal('modalTarefa')">+ Tarefa</button>
+          </div>
+          <div class="card-body" id="checklistArea">
+            <div class="empty-state"><div class="empty-icon">📋</div><div class="empty-title">Nenhuma tarefa criada</div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ FORNECEDORES ══ -->
+      <div id="mod-fornecedores" class="module-panel admin-only">
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">📦 Fornecedores</span>
+            <button class="btn-sm btn-sm-primary" onclick="openModal('modalFornecedor')">+ Fornecedor</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Fornecedor</th><th>Categoria</th><th>Contato</th><th>Valor</th><th>Pagamento</th><th>Status</th><th>Ações</th></tr>
+              </thead>
+              <tbody id="fornecedoresTable">
+                <tr><td colspan="7"><div class="empty-state" style="padding:30px 0"><div class="empty-icon" style="font-size:28px">📦</div><div class="empty-title">Nenhum fornecedor cadastrado</div></div></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ FINANCEIRO ══ -->
+      <div id="mod-financeiro" class="module-panel admin-only">
+        <div class="stats-grid" style="margin-bottom:24px">
+          <div class="stat-card green">
+            <div class="stat-label">Receita Prevista</div>
+            <div class="stat-value" id="finReceita">R$ 0</div>
+          </div>
+          <div class="stat-card red">
+            <div class="stat-label">Despesas</div>
+            <div class="stat-value" id="finDespesa">R$ 0</div>
+          </div>
+          <div class="stat-card yellow">
+            <div class="stat-label">Saldo</div>
+            <div class="stat-value" id="finSaldo">R$ 0</div>
+          </div>
+          <div class="stat-card orange">
+            <div class="stat-label">A Pagar</div>
+            <div class="stat-value" id="finPagar">R$ 0</div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <div class="card-header">
+              <span class="card-title">Budget por Categoria</span>
+              <button class="btn-sm btn-sm-primary" onclick="openModal('modalLancamento')">+ Lançamento</button>
+            </div>
+            <div class="card-body" id="budgetCategories">
+              <div class="empty-state"><div class="empty-icon">💰</div><div class="empty-title">Nenhum lançamento</div></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-header"><span class="card-title">Lançamentos</span></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Descrição</th><th>Tipo</th><th>Valor</th><th>Status</th></tr></thead>
+                <tbody id="lancamentosTable">
+                  <tr><td colspan="4"><div class="empty-state" style="padding:30px 0"><div class="empty-icon" style="font-size:28px">💸</div></div></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </main>
+</div>
+
+<!-- ═══════════ MODALS ═══════════ -->
+
+<!-- Modal Artista -->
+<div class="modal-overlay" id="modalArtista">
+  <div class="modal">
+    <div class="modal-header">
+      <span class="modal-title">Novo Artista / DJ</span>
+      <button class="modal-close" onclick="closeModal('modalArtista')">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="input-row">
+        <div class="field-group">
+          <label class="field-label">Nome Artístico *</label>
+          <input class="field-input" id="aName" placeholder="DJ Groovy">
+        </div>
+        <div class="field-group">
+          <label class="field-label">Gênero</label>
+          <input class="field-input" id="aGenre" placeholder="House, Techno, Afro...">
+        </div>
+      </div>
+      <div class="input-row">
+        <div class="field-group">
+          <label class="field-label">Palco</label>
+          <select class="field-select" id="aPalco">
+            <option value="Main Stage">Main Stage</option>
+            <option value="Stage 2">Stage 2</option>
+            <option value="Sunset Stage">Sunset Stage</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label">Status</label>
+          <select class="field-select" id="aStatus">
+            <option value="Confirmado">Confirmado</option>
+            <option value="Negociando">Negociando</option>
+            <option value="Cancelado">Cancelado</option>
+          </select>
+        </div>
+      </div>
+      <div class="input-row">
+        <div class="field-group">
+          <label class="field-label">Horário Início</label>
+          <input class="field-input" id="aStart" type="time" value="23:00">
+        </div>
+        <div class="field-group">
+          <label class="field-label">Horário Fim</label>
+          <input class="field-input" id="aEnd" type="time" value="00:30">
+        </div>
+      </div>
+      <div class="field-group">
+        <label class="field-label">Observações</label>
+        <textarea class="field-textarea" id="aObs" placeholder="Rider técnico, requisitos..."></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn-sm btn-sm-outline" onclick="closeModal('modalArtista')">Cancelar</button>
+      <button class="btn-sm btn-sm-primary" onclick="addArtista()">Salvar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Convidado -->
+<div class="modal-overlay" id="modalConvidado">
+  <div class="modal">
+    <div class="modal-header">
+      <span class="modal-title">Novo Convidado</span>
+      <button class="modal-close" onclick="closeModal('modalConvidado')">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="input-row">
+        <div class="field-group">
+          <label class="field-label">Nome Completo *</label>
+          <input class="field-input" id="cName" placeholder="João Silva">
+        </div>
+        <div class="field-group">
+          <label class="field-label">Contato / Tel</label>
+          <input class="field-input" id="cContact" placeholder="(83) 99999-9999">
+        </div>
+      </div>
+      <div class="input-row">
+        <div class="field-group">
+          <label class="field-label">Tipo</label>
+          <select class="field-select" id="cTipo">
+            <option value="VIP">VIP</option>
+            <option value="Ingresso">Ingresso</option>
+            <option value="Equipe">Equipe</option>
+            <option value="Imprensa">Imprensa</option>
+            <option value="Lista">Lista</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label">Acompanhantes</label>
+          <input class="field-input" id="cAcomp" type="number" value="0" min="0">
+        </div>
+      </div>
+      <div class="field-group">
+        <label class="field-label">Observações</label>
+        <textarea class="field-textarea" id="cObs" placeholder="Backstage, camarim, áreas especiais..."></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn-sm btn-sm-outline" onclick="closeModal('modalConvidado')">Cancelar</button>
+      <button class="btn-sm btn-sm-primary" onclick="addConvidado()">Adicionar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Membro Equipe -->
+<div class="modal-overlay" id="modalMembro">
+  <div class="modal">
+    <div class="modal-header">
+      <span class="modal-title">Novo Membro da Equipe</span>
+      <button class="modal-close" onclick="closeModal('modalMembro')">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="input-row">
+        <div class="field-group">
+          <label class="field-label">Nome *</label>
+          <input class="field-input" id="mName" placeholder="Maria Santos">
+        </div>
+        <div class="field-group">
+          <label class="field-label">Função</label>
+          <input class="field-input" id="mFuncao" placeholder="Técnico de Som">
+        </div>
+      </div>
+      <div class="input-row">
+        <div class="field-group">
+          <label class="field-label">Área</label>
+          <select class="field-select" id="mArea">
+            <option value="Produção">Produção</option>
+            <option value="Técnica">Técnica</option>
+            <option value="Portaria">Portaria</option>
+            <option value="Bar / Catering">Bar / Catering</option>
+            <option value="Segurança">Segurança</option>
+            <option value="DJ / Artista">DJ / Artista</option>
+            <option value="Comunicação">Comunicação</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label">Contato</label>
+          <input class="field-input" id="mContact" placeholder="(83) 99999-0000">
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn-sm btn-sm-outline" onclick="closeModal('modalMembro')">Cancelar</button>
+      <button class="btn-sm btn-sm-primary" onclick="addMembro()">Salvar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Tarefa -->
+<div class="modal-overlay" id="modalTarefa">
+  <div class="modal">
+    <div class="modal-header">
+      <span class="modal-title">Nova Tarefa</span>
+      <button class="modal-close" onclick="closeModal('modalTarefa')">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="field-group">
+        <label class="field-label">Descrição da Tarefa *</label>
+        <input class="field-input" id="tDesc" placeholder="Ex: Confirmar sistema de som com fornecedor">
+      </div>
+      <div class="input-row">
+        <div class="field-group">
+          <label class="field-label">Responsável</label>
+          <input class="field-input" id="tResp" placeholder="Nome do responsável">
+        </div>
+        <div class="field-group">
+          <label class="field-label">Prazo</label>
+          <input class="field-input" id="tPrazo" type="date">
+        </div>
+      </div>
+      <div class="field-group">
+        <label class="field-label">Prioridade</label>
+        <select class="field-select" id="tPrioridade">
+          <option value="Alta">🔴 Alta</option>
+          <option value="Média" selected>🟡 Média</option>
+          <option value="Baixa">🟢 Baixa</option>
+        </select>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn-sm btn-sm-outline" onclick="closeModal('modalTarefa')">Cancelar</button>
+      <button class="btn-sm btn-sm-primary" onclick="addTarefa()">Criar Tarefa</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Fornecedor -->
+<div class="modal-overlay" id="modalFornecedor">
+  <div class="modal">
+    <div class="modal-header">
+      <span class="modal-title">Novo Fornecedor</span>
+      <button class="modal-close" onclick="closeModal('modalFornecedor')">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="input-row">
+        <div class="field-group">
+          <label class="field-label">Nome / Empresa *</label>
+          <input class="field-input" id="fnName" placeholder="Som & Cia">
+        </div>
+        <div class="field-group">
+          <label class="field-label">Categoria</label>
+          <select class="field-select" id="fnCat">
+            <option value="Som e Áudio">Som e Áudio</option>
+            <option value="Iluminação">Iluminação</option>
+            <option value="Estrutura">Estrutura</option>
+            <option value="Segurança">Segurança</option>
+            <option value="Catering / Bar">Catering / Bar</option>
+            <option value="Comunicação">Comunicação</option>
+            <option value="Transporte">Transporte</option>
+            <option value="Outro">Outro</option>
+          </select>
+        </div>
+      </div>
+      <div class="input-row">
+        <div class="field-group">
+          <label class="field-label">Contato</label>
+          <input class="field-input" id="fnContact" placeholder="(83) 99999-0000">
+        </div>
+        <div class="field-group">
+          <label class="field-label">Valor (R$)</label>
+          <input class="field-input" id="fnValor" type="number" placeholder="0,00">
+        </div>
+      </div>
+      <div class="input-row">
+        <div class="field-group">
+          <label class="field-label">Pagamento</label>
+          <select class="field-select" id="fnPag">
+            <option value="A pagar">A pagar</option>
+            <option value="Parcial">Parcial</option>
+            <option value="Pago">Pago</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label">Status</label>
+          <select class="field-select" id="fnStatus">
+            <option value="Confirmado">Confirmado</option>
+            <option value="Negociando">Negociando</option>
+            <option value="Cancelado">Cancelado</option>
+          </select>
+        </div>
+      </div>
+      <div class="field-group">
+        <label class="field-label">Observações</label>
+        <textarea class="field-textarea" id="fnObs" placeholder="Contrato, condições especiais..."></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn-sm btn-sm-outline" onclick="closeModal('modalFornecedor')">Cancelar</button>
+      <button class="btn-sm btn-sm-primary" onclick="addFornecedor()">Salvar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Lançamento Financeiro -->
+<div class="modal-overlay" id="modalLancamento">
+  <div class="modal">
+    <div class="modal-header">
+      <span class="modal-title">Lançamento Financeiro</span>
+      <button class="modal-close" onclick="closeModal('modalLancamento')">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="field-group">
+        <label class="field-label">Descrição *</label>
+        <input class="field-input" id="lDesc" placeholder="Ex: Venda de ingressos lote 1">
+      </div>
+      <div class="input-row">
+        <div class="field-group">
+          <label class="field-label">Tipo</label>
+          <select class="field-select" id="lTipo">
+            <option value="receita">💚 Receita</option>
+            <option value="despesa">🔴 Despesa</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label">Valor (R$)</label>
+          <input class="field-input" id="lValor" type="number" placeholder="0">
+        </div>
+      </div>
+      <div class="input-row">
+        <div class="field-group">
+          <label class="field-label">Categoria</label>
+          <select class="field-select" id="lCat">
+            <option value="Ingressos">Ingressos</option>
+            <option value="Patrocínio">Patrocínio</option>
+            <option value="Bar">Bar</option>
+            <option value="Som e Áudio">Som e Áudio</option>
+            <option value="Iluminação">Iluminação</option>
+            <option value="Estrutura">Estrutura</option>
+            <option value="Cachê Artistas">Cachê Artistas</option>
+            <option value="Marketing">Marketing</option>
+            <option value="Outros">Outros</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label">Status</label>
+          <select class="field-select" id="lStatus">
+            <option value="Confirmado">Confirmado</option>
+            <option value="Previsto">Previsto</option>
+            <option value="Pago">Pago</option>
+          </select>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn-sm btn-sm-outline" onclick="closeModal('modalLancamento')">Cancelar</button>
+      <button class="btn-sm btn-sm-primary" onclick="addLancamento()">Lançar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast Container -->
+<div class="toast-container" id="toastContainer"></div>
+
+<!-- ═══════════ SCRIPT ═══════════ -->
+<script>
+// ─── MODE ───────────────────────────────────────────────
+let USE_FIREBASE = false;
+
+// ─── AUTH ───────────────────────────────────────────────
+const USERS = {
+  'admin':   { password: 'admin123', name: 'Admin', role: 'admin',  display: 'Administrador' },
+  'equipe1': { password: 'eq123',    name: 'DJ Groove', role: 'equipe', display: 'Equipe DJ' },
+  'equipe2': { password: 'eq123',    name: 'Ana Lima',  role: 'equipe', display: 'Produção' },
+  'equipe3': { password: 'eq123',    name: 'Carlos B.', role: 'equipe', display: 'Portaria' },
+};
+
+let currentUser = null;
+
+// ─── FIREBASE SETUP ────────────────────────────────────
+function connectFirebase() {
+  const raw = document.getElementById('fbConfigInput').value.trim();
+  const errEl = document.getElementById('setupError');
+  errEl.style.display = 'none';
+
+  let cfg;
+  try {
+    // aceita o objeto JS puro ou JSON
+    const cleaned = raw
+      .replace(/^const\s+\w+\s*=\s*/, '')
+      .replace(/;\s*$/, '')
+      .replace(/(\w+):/g, '"$1":')
+      .replace(/'/g, '"');
+    cfg = JSON.parse(cleaned);
+  } catch(e) {
+    try { cfg = JSON.parse(raw); } catch(e2) {
+      errEl.style.display = 'block';
+      return;
+    }
+  }
+
+  if (!cfg.projectId || cfg.projectId === 'COLE_AQUI') {
+    errEl.textContent = 'projectId inválido. Cole o firebaseConfig completo.';
+    errEl.style.display = 'block';
+    return;
+  }
+
+  localStorage.setItem('groovy_fb_config', JSON.stringify(cfg));
+  const ok = window.initFirebase(cfg);
+  if (!ok) {
+    errEl.textContent = 'Erro ao conectar. Verifique se o projeto Firebase existe.';
+    errEl.style.display = 'block';
+    return;
+  }
+
+  USE_FIREBASE = true;
+  window.fbReady = true;
+  showPage('loginPage');
+  document.getElementById('realtimeIndicator').style.display = 'inline-flex';
+  toast('🔥 Firebase conectado! Dados sincronizados em tempo real.');
+}
+
+function useDemoMode() {
+  USE_FIREBASE = false;
+  localStorage.removeItem('groovy_fb_config');
+  showPage('loginPage');
+  toast('Modo demonstração ativado (dados locais)');
+}
+
+// ─── FIREBASE LISTENERS ─────────────────────────────────
+function startFirebaseListeners() {
+  if (!USE_FIREBASE || !window.fbReady) return;
+
+  window.fbListen('artistas', items => {
+    data.artistas = items;
+    renderLineup();
+    updateDashboard();
+  });
+  window.fbListen('convidados', items => {
+    data.convidados = items;
+    renderConvidados();
+    updateDashboard();
+  });
+  window.fbListen('equipe', items => {
+    data.equipe = items;
+    renderEquipe();
+    updateDashboard();
+  });
+  window.fbListen('tarefas', items => {
+    data.tarefas = items;
+    renderChecklist();
+    updateDashboard();
+  });
+  window.fbListen('fornecedores', items => {
+    data.fornecedores = items;
+    renderFornecedores();
+    updateDashboard();
+  });
+  window.fbListen('lancamentos', items => {
+    data.lancamentos = items;
+    updateFinanceiro();
+    updateDashboard();
+  });
+}
+
+document.getElementById('loginForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const user = document.getElementById('loginUser').value.trim();
+  const pass = document.getElementById('loginPass').value;
+  doLogin(user, pass);
+});
+
+function quickLogin(user, pass) {
+  document.getElementById('loginUser').value = user;
+  document.getElementById('loginPass').value = pass;
+  doLogin(user, pass);
+}
+
+function doLogin(user, pass) {
+  const u = USERS[user];
+  if (u && u.password === pass) {
+    currentUser = { ...u, username: user };
+    document.getElementById('loginError').style.display = 'none';
+    enterApp();
+  } else {
+    document.getElementById('loginError').style.display = 'block';
+  }
+}
+
+function enterApp() {
+  showPage('appPage');
+  document.getElementById('sidebarAvatar').textContent = currentUser.name.charAt(0).toUpperCase();
+  document.getElementById('sidebarName').textContent = currentUser.name;
+  document.getElementById('sidebarRole').textContent = currentUser.display.toUpperCase();
+
+  const isAdmin = currentUser.role === 'admin';
+  document.querySelectorAll('.admin-only').forEach(el => {
+    el.style.display = isAdmin ? (el.tagName === 'DIV' ? 'block' : 'flex') : 'none';
+  });
+  if (isAdmin) {
+    document.querySelectorAll('.admin-only').forEach(el => {
+      if(el.classList.contains('nav-item')) el.style.display = 'flex';
+      else if(el.classList.contains('nav-section-label')) el.style.display = 'block';
+      else if(el.tagName === 'TD' || el.tagName === 'TH') el.style.display = 'table-cell';
+      else el.style.display = '';
+    });
+  }
+
+  if (USE_FIREBASE && window.fbReady) {
+    document.getElementById('realtimeIndicator').style.display = 'inline-flex';
+    startFirebaseListeners();
+  }
+
+  updateCountdown();
+  updateDashboard();
+}
+
+function logout() {
+  currentUser = null;
+  showPage('loginPage');
+  document.getElementById('loginUser').value = '';
+  document.getElementById('loginPass').value = '';
+}
+
+// ─── PAGES ─────────────────────────────────────────────
+function showPage(id) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+}
+
+// ─── MODULES ───────────────────────────────────────────
+const MODULE_TITLES = {
+  dashboard: ['Visão Geral', 'Resumo completo do evento'],
+  lineup: ['Line Up', '🎧 Artistas e Horários'],
+  checkin: ['Check-in de Convidados', '🎟️ Controle de entrada'],
+  equipe: ['Equipe & Tarefas', '👥 Gestão de equipe e checklist'],
+  fornecedores: ['Fornecedores', '📦 Contratos e status'],
+  financeiro: ['Financeiro', '💰 Receitas, despesas e budget'],
+};
+
+function showModule(id, el) {
+  document.querySelectorAll('.module-panel').forEach(m => m.classList.remove('active'));
+  document.getElementById('mod-' + id).classList.add('active');
+
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  if (el) el.classList.add('active');
+
+  const [title, sub] = MODULE_TITLES[id] || [id, ''];
+  document.getElementById('topbarTitle').textContent = title;
+  document.getElementById('topbarSub').textContent = sub;
+
+  updateDashboard();
+}
+
+// ─── DATA STORE ────────────────────────────────────────
+const data = {
+  artistas: [],
+  convidados: [],
+  equipe: [],
+  tarefas: [],
+  fornecedores: [],
+  lancamentos: [],
+};
+
+// ─── COUNTDOWN ─────────────────────────────────────────
+function updateCountdown() {
+  const event = new Date('2026-05-22T23:00:00');
+  const now = new Date();
+  const diff = Math.ceil((event - now) / (1000 * 60 * 60 * 24));
+  document.getElementById('daysLeft').textContent = diff > 0 ? diff : 0;
+}
+
+// ─── DASHBOARD ─────────────────────────────────────────
+function updateDashboard() {
+  document.getElementById('statConvidados').textContent = data.convidados.length;
+  document.getElementById('statArtistas').textContent = data.artistas.length;
+  document.getElementById('statEquipe').textContent = data.equipe.length;
+  document.getElementById('statForn').textContent = data.fornecedores.length;
+
+  const checkinFeitos = data.convidados.filter(c => c.status === 'Check-in Feito').length;
+  const total = data.convidados.length;
+  const pct = total > 0 ? Math.round(checkinFeitos / total * 100) : 0;
+  document.getElementById('pCheckin').style.width = pct + '%';
+  document.getElementById('pCheckinPct').textContent = pct + '%';
+  document.getElementById('checkinBadge').textContent = checkinFeitos;
+
+  const done = data.tarefas.filter(t => t.done).length;
+  const totalT = data.tarefas.length;
+  const pctT = totalT > 0 ? Math.round(done / totalT * 100) : 0;
+  document.getElementById('pTarefas').style.width = pctT + '%';
+  document.getElementById('pTarefasPct').textContent = pctT + '%';
+
+  const confForn = data.fornecedores.filter(f => f.status === 'Confirmado').length;
+  const totalF = data.fornecedores.length;
+  const pctF = totalF > 0 ? Math.round(confForn / totalF * 100) : 0;
+  document.getElementById('pForn').style.width = pctF + '%';
+  document.getElementById('pFornPct').textContent = pctF + '%';
+
+  // Dashboard lineup preview
+  const lu = document.getElementById('dashLineup');
+  if (data.artistas.length === 0) {
+    lu.innerHTML = '<div class="empty-state"><div class="empty-icon">🎧</div><div class="empty-title">Nenhum artista cadastrado</div></div>';
+  } else {
+    const sorted = [...data.artistas].sort((a, b) => a.start.localeCompare(b.start)).slice(0, 5);
+    lu.innerHTML = '<table style="width:100%"><tbody>' +
+      sorted.map(a => `<tr style="border-bottom:1px solid var(--border)">
+        <td style="padding:12px 16px;font-size:13px;font-weight:700">${a.name}</td>
+        <td style="padding:12px 16px"><span class="badge badge-gray">${a.genre || '—'}</span></td>
+        <td style="padding:12px 16px;font-family:var(--font-mono);font-size:12px;color:var(--text2)">${a.start} – ${a.end}</td>
+      </tr>`).join('') + '</tbody></table>';
+  }
+
+  // Dashboard tarefas preview
+  const dt = document.getElementById('dashTarefas');
+  const pending = data.tarefas.filter(t => !t.done).slice(0, 5);
+  if (pending.length === 0) {
+    dt.innerHTML = '<div class="empty-state"><div class="empty-icon">✅</div><div class="empty-title">Todas as tarefas concluídas</div></div>';
+  } else {
+    dt.innerHTML = '<div style="padding:4px 16px">' + pending.map(t => `
+      <div class="checklist-item">
+        <div class="check-box" onclick="toggleTarefa('${t.id}')"></div>
+        <span class="check-text">${t.desc}</span>
+        <span class="check-assignee">${t.resp || ''}</span>
+      </div>`).join('') + '</div>';
+  }
+
+  updateFinanceiro();
+}
+
+// ─── LINE UP ───────────────────────────────────────────
+const PALCO_COLORS = {
+  'Main Stage': 'var(--yellow)',
+  'Stage 2': 'var(--accent3)',
+  'Sunset Stage': 'var(--orange)',
+};
+
+async function addArtista() {
+  const name = document.getElementById('aName').value.trim();
+  if (!name) { toast('Informe o nome do artista', true); return; }
+  const artista = {
+    name,
+    genre: document.getElementById('aGenre').value.trim(),
+    palco: document.getElementById('aPalco').value,
+    status: document.getElementById('aStatus').value,
+    start: document.getElementById('aStart').value,
+    end: document.getElementById('aEnd').value,
+    obs: document.getElementById('aObs').value.trim(),
+  };
+  if (USE_FIREBASE && window.fbReady) {
+    await window.fbAdd('artistas', artista);
+  } else {
+    data.artistas.push({ ...artista, id: Date.now().toString() });
+    renderLineup(); updateDashboard();
+  }
+  closeModal('modalArtista');
+  clearModal('modalArtista', ['aName','aGenre','aObs']);
+  toast('Artista adicionado ao line up!');
+}
+
+async function deleteArtista(id) {
+  if (USE_FIREBASE && window.fbReady) {
+    await window.fbDelete('artistas', id);
+  } else {
+    data.artistas = data.artistas.filter(a => a.id !== id);
+    renderLineup(); updateDashboard();
+  }
+  toast('Artista removido');
+}
+
+function renderLineup() {
+  const tbody = document.getElementById('lineupTable');
+  const tracks = document.getElementById('lineupTracks');
+
+  if (data.artistas.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state" style="padding:30px 0"><div class="empty-icon" style="font-size:28px">🎧</div></div></td></tr>';
+    tracks.innerHTML = '<div class="empty-state"><div class="empty-icon">🎵</div><div class="empty-title">Nenhum artista cadastrado ainda</div><div class="empty-sub">Adicione artistas para montar o line up</div></div>';
+    return;
+  }
+
+  // Tabela
+  tbody.innerHTML = data.artistas.map(a => `
+    <tr>
+      <td><strong>${a.name}</strong></td>
+      <td><span class="badge badge-gray">${a.genre || '—'}</span></td>
+      <td>${a.palco}</td>
+      <td style="font-family:var(--font-mono);font-size:12px">${a.start} – ${a.end}</td>
+      <td>${badgeStatus(a.status)}</td>
+      <td><button class="btn-sm btn-sm-outline" onclick="deleteArtista('${a.id}')" style="color:var(--red);border-color:rgba(255,61,113,0.3)">Remover</button></td>
+    </tr>`).join('');
+
+  // Tracks por palco
+  const palcos = [...new Set(data.artistas.map(a => a.palco))];
+  tracks.innerHTML = palcos.map(p => {
+    const slots = data.artistas.filter(a => a.palco === p).sort((a, b) => a.start.localeCompare(b.start));
+    const color = PALCO_COLORS[p] || 'var(--text2)';
+    return `<div class="timeline-track">
+      <div class="track-header">
+        <div class="track-dot" style="background:${color}"></div>
+        <div class="track-name">${p}</div>
+        <span class="badge badge-gray">${slots.length} artistas</span>
+      </div>
+      <div class="timeline-slots">
+        ${slots.map(a => `
+          <div class="slot filled" style="border-left-color:${color}">
+            <div class="slot-time">${a.start} – ${a.end}</div>
+            <div class="slot-artist">${a.name}</div>
+            <div class="slot-genre">${a.genre || '—'}</div>
+          </div>`).join('')}
+        <div class="slot" onclick="openModal('modalArtista')" style="display:flex;align-items:center;justify-content:center;color:var(--text3);font-size:22px;">+</div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+// ─── CHECK-IN ──────────────────────────────────────────
+async function addConvidado() {
+  const name = document.getElementById('cName').value.trim();
+  if (!name) { toast('Informe o nome do convidado', true); return; }
+  const c = {
+    name,
+    contact: document.getElementById('cContact').value.trim(),
+    tipo: document.getElementById('cTipo').value,
+    acomp: parseInt(document.getElementById('cAcomp').value) || 0,
+    obs: document.getElementById('cObs').value.trim(),
+    status: 'Confirmado',
+    hora: null,
+  };
+  if (USE_FIREBASE && window.fbReady) {
+    await window.fbAdd('convidados', c);
+  } else {
+    data.convidados.push({ ...c, id: Date.now().toString() });
+    renderConvidados(); updateDashboard();
+  }
+  closeModal('modalConvidado');
+  clearModal('modalConvidado', ['cName','cContact','cObs']);
+  document.getElementById('cAcomp').value = '0';
+  toast('Convidado adicionado!');
+}
+
+async function doCheckin(id) {
+  const c = data.convidados.find(x => x.id === id);
+  if (!c) return;
+  if (c.status === 'Check-in Feito') {
+    toast('Check-in já realizado para este convidado', true);
+    return;
+  }
+  const hora = new Date().toLocaleTimeString('pt-BR', {hour:'2-digit',minute:'2-digit'});
+  if (USE_FIREBASE && window.fbReady) {
+    await window.fbUpdate('convidados', id, { status: 'Check-in Feito', hora });
+  } else {
+    c.status = 'Check-in Feito';
+    c.hora = hora;
+    renderConvidados(); updateDashboard();
+  }
+  toast(`✅ Check-in: ${c.name}`);
+}
+
+async function removeConvidado(id) {
+  if (USE_FIREBASE && window.fbReady) {
+    await window.fbDelete('convidados', id);
+  } else {
+    data.convidados = data.convidados.filter(c => c.id !== id);
+    renderConvidados(); updateDashboard();
+  }
+}
+
+function filterConvidados() {
+  renderConvidados(document.getElementById('searchConvidado').value.toLowerCase());
+}
+
+function renderConvidados(filter = '') {
+  const tbody = document.getElementById('convidadosTable');
+  const list = filter
+    ? data.convidados.filter(c => c.name.toLowerCase().includes(filter) || c.contact.includes(filter))
+    : data.convidados;
+
+  const confirmados = data.convidados.filter(c => c.status === 'Confirmado').length;
+  const feitos = data.convidados.filter(c => c.status === 'Check-in Feito').length;
+  const nao = data.convidados.filter(c => c.status === 'Não Compareceu').length;
+  document.getElementById('ciConfirmados').textContent = confirmados;
+  document.getElementById('ciFeito').textContent = feitos;
+  document.getElementById('ciNao').textContent = nao;
+
+  if (list.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state" style="padding:30px 0"><div class="empty-icon" style="font-size:28px">🎟️</div><div class="empty-title">Nenhum convidado encontrado</div></div></td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = list.map((c, i) => `
+    <tr>
+      <td style="font-family:var(--font-mono);font-size:11px;color:var(--text3)">${String(i+1).padStart(3,'0')}</td>
+      <td>
+        <strong>${c.name}</strong>
+        ${c.acomp > 0 ? `<span style="font-family:var(--font-mono);font-size:11px;color:var(--text3);margin-left:8px">+${c.acomp}</span>` : ''}
+        ${c.obs ? `<div style="font-size:11px;color:var(--text3);margin-top:2px">${c.obs}</div>` : ''}
+      </td>
+      <td style="font-family:var(--font-mono);font-size:12px">${c.contact || '—'}</td>
+      <td><span class="badge badge-gray">${c.tipo}</span></td>
+      <td>
+        ${c.status === 'Check-in Feito'
+          ? `<span class="badge badge-green">✓ ${c.hora || ''}</span>`
+          : `<span class="badge badge-yellow">${c.status}</span>`}
+      </td>
+      <td>
+        <div style="display:flex;gap:8px;align-items:center">
+          ${c.status !== 'Check-in Feito'
+            ? `<button class="btn-sm btn-sm-primary" onclick="doCheckin('${c.id}')" style="padding:5px 12px">Check-in</button>`
+            : `<span style="font-size:12px;color:var(--text3)">—</span>`}
+          <button class="btn-sm btn-sm-outline" onclick="removeConvidado('${c.id}')" style="color:var(--red);border-color:rgba(255,61,113,0.2);padding:5px 10px">✕</button>
+        </div>
+      </td>
+    </tr>`).join('');
+}
+
+function exportCheckin() {
+  const lines = ['#,Nome,Contato,Tipo,Acompanhantes,Status,Hora'];
+  data.convidados.forEach((c, i) => {
+    lines.push(`${i+1},"${c.name}","${c.contact}",${c.tipo},${c.acomp},${c.status},${c.hora||''}`);
+  });
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'checkin-groovy-jampa.csv';
+  a.click();
+  toast('Lista exportada!');
+}
+
+// ─── EQUIPE ─────────────────────────────────────────────
+async function addMembro() {
+  const name = document.getElementById('mName').value.trim();
+  if (!name) { toast('Informe o nome do membro', true); return; }
+  const m = {
+    name,
+    funcao: document.getElementById('mFuncao').value.trim(),
+    area: document.getElementById('mArea').value,
+    contact: document.getElementById('mContact').value.trim(),
+    status: 'Ativo',
+  };
+  if (USE_FIREBASE && window.fbReady) {
+    await window.fbAdd('equipe', m);
+  } else {
+    data.equipe.push({ ...m, id: Date.now().toString() });
+    renderEquipe(); updateDashboard();
+  }
+  closeModal('modalMembro');
+  clearModal('modalMembro', ['mName','mFuncao','mContact']);
+  toast('Membro adicionado à equipe!');
+}
+
+async function removeMembro(id) {
+  if (USE_FIREBASE && window.fbReady) {
+    await window.fbDelete('equipe', id);
+  } else {
+    data.equipe = data.equipe.filter(m => m.id !== id);
+    renderEquipe(); updateDashboard();
+  }
+}
+
+function renderEquipe() {
+  const tbody = document.getElementById('equipeTable');
+  if (data.equipe.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state" style="padding:30px 0"><div class="empty-icon" style="font-size:28px">👥</div><div class="empty-title">Nenhum membro cadastrado</div></div></td></tr>';
+    return;
+  }
+  tbody.innerHTML = data.equipe.map(m => `
+    <tr>
+      <td><strong>${m.name}</strong></td>
+      <td>${m.funcao || '—'}</td>
+      <td style="font-family:var(--font-mono);font-size:12px">${m.contact || '—'}</td>
+      <td><span class="badge badge-gray">${m.area}</span></td>
+      <td><span class="badge badge-green">Ativo</span></td>
+      <td class="admin-only"><button class="btn-sm btn-sm-outline" onclick="removeMembro('${m.id}')" style="color:var(--red);border-color:rgba(255,61,113,0.2)">Remover</button></td>
+    </tr>`).join('');
+}
+
+// ─── TAREFAS ────────────────────────────────────────────
+async function addTarefa() {
+  const desc = document.getElementById('tDesc').value.trim();
+  if (!desc) { toast('Descreva a tarefa', true); return; }
+  const t = {
+    desc,
+    resp: document.getElementById('tResp').value.trim(),
+    prazo: document.getElementById('tPrazo').value,
+    prioridade: document.getElementById('tPrioridade').value,
+    done: false,
+  };
+  if (USE_FIREBASE && window.fbReady) {
+    await window.fbAdd('tarefas', t);
+  } else {
+    data.tarefas.push({ ...t, id: Date.now().toString() });
+    renderChecklist(); updateDashboard();
+  }
+  closeModal('modalTarefa');
+  clearModal('modalTarefa', ['tDesc','tResp','tPrazo']);
+  toast('Tarefa criada!');
+}
+
+async function toggleTarefa(id) {
+  const t = data.tarefas.find(x => x.id === id);
+  if (!t) return;
+  const newDone = !t.done;
+  if (USE_FIREBASE && window.fbReady) {
+    await window.fbUpdate('tarefas', id, { done: newDone });
+  } else {
+    t.done = newDone;
+    renderChecklist(); updateDashboard();
+  }
+}
+
+async function removeTarefa(id) {
+  if (USE_FIREBASE && window.fbReady) {
+    await window.fbDelete('tarefas', id);
+  } else {
+    data.tarefas = data.tarefas.filter(t => t.id !== id);
+    renderChecklist(); updateDashboard();
+  }
+}
+
+const PRIOR_COLOR = { 'Alta': 'red', 'Média': 'yellow', 'Baixa': 'green' };
+
+function renderChecklist() {
+  const area = document.getElementById('checklistArea');
+  if (data.tarefas.length === 0) {
+    area.innerHTML = '<div class="empty-state"><div class="empty-icon">📋</div><div class="empty-title">Nenhuma tarefa criada</div></div>';
+    return;
+  }
+  const sorted = [...data.tarefas].sort((a, b) => {
+    if (a.done !== b.done) return a.done ? 1 : -1;
+    const p = ['Alta','Média','Baixa'];
+    return p.indexOf(a.prioridade) - p.indexOf(b.prioridade);
+  });
+  area.innerHTML = sorted.map(t => `
+    <div class="checklist-item">
+      <div class="check-box ${t.done ? 'checked' : ''}" onclick="toggleTarefa('${t.id}')">
+        ${t.done ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--bg)" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>' : ''}
+      </div>
+      <div style="flex:1">
+        <span class="check-text ${t.done ? 'done' : ''}">${t.desc}</span>
+        ${t.prazo ? `<div style="font-family:var(--font-mono);font-size:10px;color:var(--text3);margin-top:2px">📅 ${formatDate(t.prazo)}</div>` : ''}
+      </div>
+      ${t.resp ? `<span class="check-assignee">${t.resp}</span>` : ''}
+      <span class="badge badge-${PRIOR_COLOR[t.prioridade]}">${t.prioridade}</span>
+      <button onclick="removeTarefa('${t.id}')" style="background:none;border:none;color:var(--text3);cursor:pointer;padding:0 4px;font-size:16px">×</button>
+    </div>`).join('');
+}
+
+// ─── FORNECEDORES ───────────────────────────────────────
+async function addFornecedor() {
+  const name = document.getElementById('fnName').value.trim();
+  if (!name) { toast('Informe o nome do fornecedor', true); return; }
+  const f = {
+    name,
+    cat: document.getElementById('fnCat').value,
+    contact: document.getElementById('fnContact').value.trim(),
+    valor: parseFloat(document.getElementById('fnValor').value) || 0,
+    pag: document.getElementById('fnPag').value,
+    status: document.getElementById('fnStatus').value,
+    obs: document.getElementById('fnObs').value.trim(),
+  };
+  if (USE_FIREBASE && window.fbReady) {
+    await window.fbAdd('fornecedores', f);
+  } else {
+    data.fornecedores.push({ ...f, id: Date.now().toString() });
+    renderFornecedores(); updateDashboard();
+  }
+  closeModal('modalFornecedor');
+  clearModal('modalFornecedor', ['fnName','fnContact','fnValor','fnObs']);
+  toast('Fornecedor cadastrado!');
+}
+
+async function removeFornecedor(id) {
+  if (USE_FIREBASE && window.fbReady) {
+    await window.fbDelete('fornecedores', id);
+  } else {
+    data.fornecedores = data.fornecedores.filter(f => f.id !== id);
+    renderFornecedores(); updateDashboard();
+  }
+}
+
+function renderFornecedores() {
+  const tbody = document.getElementById('fornecedoresTable');
+  if (data.fornecedores.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state" style="padding:30px 0"><div class="empty-icon" style="font-size:28px">📦</div><div class="empty-title">Nenhum fornecedor</div></div></td></tr>';
+    return;
+  }
+  tbody.innerHTML = data.fornecedores.map(f => `
+    <tr>
+      <td><strong>${f.name}</strong>${f.obs ? `<div style="font-size:11px;color:var(--text3);margin-top:2px">${f.obs}</div>` : ''}</td>
+      <td><span class="badge badge-gray">${f.cat}</span></td>
+      <td style="font-family:var(--font-mono);font-size:12px">${f.contact || '—'}</td>
+      <td style="font-family:var(--font-mono);font-size:13px;color:var(--text)">R$ ${f.valor.toLocaleString('pt-BR')}</td>
+      <td>${badgePagamento(f.pag)}</td>
+      <td>${badgeStatus(f.status)}</td>
+      <td><button class="btn-sm btn-sm-outline" onclick="removeFornecedor('${f.id}')" style="color:var(--red);border-color:rgba(255,61,113,0.2)">Remover</button></td>
+    </tr>`).join('');
+}
+
+// ─── FINANCEIRO ─────────────────────────────────────────
+async function addLancamento() {
+  const desc = document.getElementById('lDesc').value.trim();
+  if (!desc) { toast('Informe a descrição', true); return; }
+  const l = {
+    desc,
+    tipo: document.getElementById('lTipo').value,
+    valor: parseFloat(document.getElementById('lValor').value) || 0,
+    cat: document.getElementById('lCat').value,
+    status: document.getElementById('lStatus').value,
+  };
+  if (USE_FIREBASE && window.fbReady) {
+    await window.fbAdd('lancamentos', l);
+  } else {
+    data.lancamentos.push({ ...l, id: Date.now().toString() });
+    updateFinanceiro(); updateDashboard();
+  }
+  closeModal('modalLancamento');
+  clearModal('modalLancamento', ['lDesc','lValor']);
+  toast('Lançamento registrado!');
+}
+
+function updateFinanceiro() {
+  const receitas = data.lancamentos.filter(l => l.tipo === 'receita').reduce((s, l) => s + l.valor, 0);
+  const despesas = data.lancamentos.filter(l => l.tipo === 'despesa').reduce((s, l) => s + l.valor, 0);
+  const aPagar = data.lancamentos.filter(l => l.tipo === 'despesa' && l.status !== 'Pago').reduce((s, l) => s + l.valor, 0);
+
+  document.getElementById('finReceita').textContent = 'R$ ' + receitas.toLocaleString('pt-BR');
+  document.getElementById('finDespesa').textContent = 'R$ ' + despesas.toLocaleString('pt-BR');
+  document.getElementById('finSaldo').textContent = 'R$ ' + (receitas - despesas).toLocaleString('pt-BR');
+  document.getElementById('finPagar').textContent = 'R$ ' + aPagar.toLocaleString('pt-BR');
+
+  // Lançamentos tabela
+  const tbody = document.getElementById('lancamentosTable');
+  if (data.lancamentos.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="4"><div class="empty-state" style="padding:30px 0"><div class="empty-icon" style="font-size:28px">💸</div></div></td></tr>';
+  } else {
+    tbody.innerHTML = [...data.lancamentos].reverse().map(l => `
+      <tr>
+        <td>${l.desc}<div style="font-size:11px;color:var(--text3);margin-top:1px">${l.cat}</div></td>
+        <td>${l.tipo === 'receita' ? '<span class="badge badge-green">Receita</span>' : '<span class="badge badge-red">Despesa</span>'}</td>
+        <td style="font-family:var(--font-mono);font-size:13px;color:${l.tipo==='receita'?'var(--green)':'var(--red)'}">
+          ${l.tipo==='receita'?'+':'-'} R$ ${l.valor.toLocaleString('pt-BR')}
+        </td>
+        <td>${badgeStatus(l.status)}</td>
+      </tr>`).join('');
+  }
+
+  // Budget por categoria
+  const cats = {};
+  data.lancamentos.filter(l => l.tipo === 'despesa').forEach(l => {
+    cats[l.cat] = (cats[l.cat] || 0) + l.valor;
+  });
+  const bc = document.getElementById('budgetCategories');
+  if (Object.keys(cats).length === 0) {
+    bc.innerHTML = '<div class="empty-state"><div class="empty-icon">💰</div><div class="empty-title">Nenhum lançamento</div></div>';
+  } else {
+    const maxVal = Math.max(...Object.values(cats));
+    bc.innerHTML = Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([cat, val]) => `
+      <div class="budget-category">
+        <div class="budget-header">
+          <span class="budget-name">${cat}</span>
+          <span class="budget-values">R$ ${val.toLocaleString('pt-BR')}</span>
+        </div>
+        <div class="progress-bar">
+          <div class="progress-fill" style="width:${Math.round(val/maxVal*100)}%;background:var(--orange)"></div>
+        </div>
+      </div>`).join('');
+  }
+}
+
+// ─── UTILS ──────────────────────────────────────────────
+function badgeStatus(s) {
+  const map = {
+    'Confirmado': 'green', 'Ativo': 'green', 'Pago': 'green',
+    'Negociando': 'yellow', 'Previsto': 'yellow', 'Confirmado': 'green',
+    'Cancelado': 'red', 'Check-in Feito': 'green',
+  };
+  const color = map[s] || 'gray';
+  return `<span class="badge badge-${color}">${s}</span>`;
+}
+
+function badgePagamento(s) {
+  const map = { 'Pago': 'green', 'Parcial': 'yellow', 'A pagar': 'red' };
+  return `<span class="badge badge-${map[s] || 'gray'}">${s}</span>`;
+}
+
+function formatDate(d) {
+  if (!d) return '';
+  const [y, m, day] = d.split('-');
+  return `${day}/${m}/${y}`;
+}
+
+function openModal(id) {
+  document.getElementById(id).classList.add('open');
+}
+
+function closeModal(id) {
+  document.getElementById(id).classList.remove('open');
+}
+
+function clearModal(id, fields) {
+  fields.forEach(f => {
+    const el = document.getElementById(f);
+    if (el) el.value = '';
+  });
+}
+
+function toast(msg, error = false) {
+  const container = document.getElementById('toastContainer');
+  const t = document.createElement('div');
+  t.className = 'toast' + (error ? ' error' : '');
+  t.textContent = msg;
+  container.appendChild(t);
+  setTimeout(() => t.remove(), 3500);
+}
+
+// ─── INIT ────────────────────────────────────────────────
+window.addEventListener('DOMContentLoaded', () => {
+  // Aguarda o módulo Firebase carregar e conectar (via script de módulo no <head>)
+  setTimeout(() => {
+    document.getElementById('loadingOverlay').style.display = 'none';
+
+    const activateFirebase = () => {
+      USE_FIREBASE = true;
+      showPage('loginPage');
+      document.getElementById('realtimeIndicator').style.display = 'inline-flex';
+    };
+
+    if (window.fbReady) {
+      activateFirebase();
+    } else {
+      // Aguarda o evento fb-ready (disparado pelo script de módulo)
+      window.addEventListener('fb-ready', activateFirebase, { once: true });
+      // Fallback: se não conectar em 4s, entra em modo demo
+      setTimeout(() => {
+        if (!window.fbReady) {
+          showPage('loginPage'); // entra sem firebase (modo demo)
+        }
+      }, 4000);
+    }
+  }, 800);
+});
+
+// Close modal on overlay click
+document.querySelectorAll('.modal-overlay').forEach(overlay => {
+  overlay.addEventListener('click', e => {
+    if (e.target === overlay) overlay.classList.remove('open');
+  });
+});
+
+// ESC to close modal
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    document.querySelectorAll('.modal-overlay.open').forEach(m => m.classList.remove('open'));
+  }
+});
+</script>
+</body>
+</html>
